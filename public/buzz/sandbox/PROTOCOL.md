@@ -15,7 +15,36 @@ Status as of **2026-12-01**: **No custom question has been loaded in Buzz yet.**
 
 ---
 
-## 1. Bottom line
+## 0. Verified in Buzz (2026-12-01) — supersedes guesses below
+
+Sources: the DOM of a live Buzz assessment preview with `Custom: https://print.mycode.run/buzz/sandbox/?instance=1&…`, plus Buzz's shipped front-end code (`assets/vendor/custom-question-wrapper.js` and the main Angular chunk, class `y6` / component `lib-custom-question`). **[VERIFIED]**
+
+- **The browser never requests the custom URL.** No Buzz front-end code fetches `customurl`. It is only edited, echoed, and used to switch the question into custom mode. The renderer reads a **server-provided** `question.custom = { body, display, version, publicdata, legacyexception }`.
+- **`getattempt` response for our question** (`Custom: https://print.mycode.run/buzz/sandbox/?instance=1&…`): `interaction: { type: "custom", flags: 0, data: "" }`, `customUrl: { name: "<our URL>" }`, `submission: {}`, and **no `custom` object at all**. So the server either never fetched the URL or failed to turn the response into a definition. We cannot tell which from the client. GitHub Pages keeps no access logs we can see.
+- The shape `customUrl: { name: … }` hints that the value may also be a **registered name** rather than a URL. Compare the Adaptive Assessment docs, where the item value "is either a url or a predefined name" defined in a domain customization. **[HYPOTHESIS]**
+- With no `custom.body`, Buzz still renders the custom frame for `type: custom`, with an empty `<div id='<n>'>`. That is what we saw.
+- **Rendering (current "v2" path, used unless `custom.legacyexception` is set):** Buzz replaces the placeholder with
+  `<iframe class="custom-question-frame" srcdoc="…" sandbox="allow-scripts">`. The frame has an opaque `null` origin, so no same-origin access, forms, popups or downloads. The `srcdoc` contains:
+  1. `var CQ_DATA = { infoJson: '<JSON>', uid: 'agxCQ_<n>', origin: '<buzz origin>' }`
+  2. `<script src="{xliBase}/vendor/custom-question-wrapper.js">` followed by `new CustomQuestionWrapper(window)`
+  3. `<body><div id='<n>'>${custom.body}</div></body>`, where every `$QUESTIONID$` in the body has been replaced by `<n>`.
+- The frame is rendered only when **`custom.display.ShowBody`** is truthy. It was rendered in our test, so the server set `ShowBody` even though the body was empty.
+- **`window.CQ` inside the frame** (the wrapper):
+  - `CQ.getInfo()` returns the parsed `infoJson`: `{ divId, version, mode: "Active"|…, question: { body, type: "Custom", texttype, maxfiles, filetypes, flags, data /* interaction.data */, choices, answers, left, right }, submission: { answer /* previously saved answer */, attempt: { parameters, choices, publicdata }, attachments }, response: { pointspossible, pointsassigned } }`.
+  - `CQ.setAnswer(id, answer)` calls `parent.postMessage({ name: 'CQ_setAnswer', uid, data: { id, answer } }, '*')`.
+  - `CQ.onBeforeSave()` is deprecated and does nothing.
+  - The wrapper itself sends `CQ_updateHeight { height }` every second when the body height changes.
+  - If `window.logCustomMessages` is set in the frame, it logs what it sends. In the Buzz top window, the same flag logs what Buzz receives.
+- **Buzz host message handling:** a message is ignored unless `event.origin === 'null'`, `data.name` and `data.data` are present, and `data.uid === 'agxCQ_<n>'`.
+  - `CQ_setAnswer`: the `id` argument is **ignored**. If `answer` differs from the current one, Buzz stores it in `question.submission.answer` and calls `notifyChange()`, which is the normal attempt-save path. For `custom` questions there is no further transformation.
+  - `CQ_updateHeight`: the frame only grows (`height + 5` px).
+- **Implications:**
+  - Persistence, review and grading all go through Buzz's normal `submission.answer`. No external storage is needed.
+  - The definition must come from something Buzz's **server** can fetch and parse into `body` and `display`. The XML schema and the HTTP method the server uses are still **[UNKNOWN]**. That is what `probe-a.xml` (body as inline XHTML) and `probe-b.xml` (body as CDATA) test.
+  - The custom body can contain inline `<script>`, because the frame allows scripts. A static app could either be inlined in the body or loaded as a nested iframe, which inherits the `allow-scripts`-only sandbox, with a small `postMessage` bridge to `CQ.setAnswer`.
+  - Our `index.html` sandbox is **not** what Buzz loads. It is only useful as a nested frame inside a working `custom.body`.
+
+## 1. Bottom line (original pre-test analysis)
 
 1. Buzz custom questions are **real and documented at the data level**: a `customurl`, opaque `interaction.data`, and a stored answer string. **[API-DOC]**
 2. The only documented **runtime contract** is the legacy BrainHoney one. The assessment player **POSTs XML from the server to the custom URL**. The URL must return a `<custom>` XML document whose inline HTML/JavaScript calls a **`CQ` JavaScript API** (`CQ.setAnswer(id, answer)` and others) to store the student's answer. **[LEGACY-DOC]**
