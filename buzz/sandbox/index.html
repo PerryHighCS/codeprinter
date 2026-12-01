@@ -1,0 +1,1372 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<!-- Marker used to detect whether this script is running in its own document (iframe or
+     standalone) or was injected into a host page (e.g. inline custom-question rendering). -->
+<meta name="bcqs-document" content="buzz-custom-question-sandbox">
+<title>Buzz Custom Question Sandbox</title>
+<script>
+/*
+ * EARLY CAPTURE. Runs before anything else so that messages, errors, and promise rejections
+ * that arrive while the page is still loading are not lost. The main script attaches a handler
+ * and drains the queue. Nothing here sends data anywhere.
+ */
+(function () {
+    'use strict';
+    var early = (window.__BCQS_EARLY__ = { t0: Date.now(), queue: [], handler: null });
+    function capture(kind) {
+        return function (ev) {
+            var rec = { kind: kind, at: Date.now(), ev: ev };
+            if (early.handler) early.handler(rec);
+            else if (early.queue.length < 500) early.queue.push(rec);
+        };
+    }
+    window.addEventListener('message', capture('message'));
+    window.addEventListener('error', capture('error'), true);
+    window.addEventListener('unhandledrejection', capture('rejection'));
+})();
+</script>
+<style>
+:root {
+    --bg: #f7f8fa; --panel: #ffffff; --fg: #1b1f24; --muted: #5b6573; --line: #d8dde4;
+    --accent: #2457c5; --ok: #1a7f37; --warn: #9a6700; --bad: #c62828; --sim: #7b3fb8;
+    --code-bg: #f0f2f5; --chip: #e9edf3;
+    color-scheme: light;
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+        --bg: #14171b; --panel: #1c2026; --fg: #e4e7eb; --muted: #9aa4b1; --line: #313842;
+        --accent: #7aa2ff; --ok: #4ac26b; --warn: #d4a72c; --bad: #ff7b72; --sim: #c39bf0;
+        --code-bg: #232831; --chip: #2a303a;
+        color-scheme: dark;
+    }
+}
+:root[data-theme="dark"] {
+    --bg: #14171b; --panel: #1c2026; --fg: #e4e7eb; --muted: #9aa4b1; --line: #313842;
+    --accent: #7aa2ff; --ok: #4ac26b; --warn: #d4a72c; --bad: #ff7b72; --sim: #c39bf0;
+    --code-bg: #232831; --chip: #2a303a;
+    color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+    margin: 0; padding: 12px 16px 24px; background: var(--bg); color: var(--fg);
+    font: 13px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+}
+h1 { font-size: 15px; margin: 0; }
+code, .mono, textarea, td.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+header.top { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 10px; }
+.badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: var(--chip); color: var(--fg); }
+.badge.ok { background: color-mix(in srgb, var(--ok) 18%, transparent); color: var(--ok); }
+.badge.warn { background: color-mix(in srgb, var(--warn) 18%, transparent); color: var(--warn); }
+.badge.bad { background: color-mix(in srgb, var(--bad) 18%, transparent); color: var(--bad); }
+.badge.sim { background: color-mix(in srgb, var(--sim) 18%, transparent); color: var(--sim); }
+details.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; margin-bottom: 10px; }
+details.panel > summary { cursor: pointer; padding: 8px 12px; font-weight: 600; list-style: none; display: flex; gap: 8px; align-items: center; }
+details.panel > summary::-webkit-details-marker { display: none; }
+details.panel > summary::before { content: "▸"; color: var(--muted); }
+details.panel[open] > summary::before { content: "▾"; }
+.panel-body { padding: 0 12px 12px; }
+.hint { color: var(--muted); font-size: 12px; margin: 4px 0 8px; }
+.banner { border-left: 3px solid var(--warn); background: color-mix(in srgb, var(--warn) 10%, transparent); padding: 6px 10px; border-radius: 4px; margin: 6px 0 10px; }
+.banner.sim { border-color: var(--sim); background: color-mix(in srgb, var(--sim) 10%, transparent); }
+.banner.ok { border-color: var(--ok); background: color-mix(in srgb, var(--ok) 10%, transparent); }
+.scroll-x { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; color: var(--muted); font-size: 11px; text-transform: uppercase; letter-spacing: .03em; }
+td.k { color: var(--muted); white-space: nowrap; width: 1%; }
+td.v { word-break: break-word; }
+.unknown { color: var(--warn); font-style: italic; }
+.good { color: var(--ok); }
+.badv { color: var(--bad); }
+.grp td { padding-top: 10px; font-weight: 600; color: var(--fg); border-bottom: 1px solid var(--line); }
+.row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 6px 0; }
+button, select, input[type="text"] {
+    font: inherit; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--fg);
+}
+button { cursor: pointer; }
+button:hover:not(:disabled) { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+input[type="text"] { min-width: 0; }
+textarea { width: 100%; min-height: 70px; padding: 6px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--code-bg); color: var(--fg); resize: vertical; }
+.status-line { font-size: 12px; padding: 4px 0; }
+.kv-inline { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; }
+.kv-inline span b { color: var(--muted); font-weight: 500; }
+#log { height: 260px; overflow: auto; background: var(--code-bg); border-radius: 6px; padding: 4px 6px; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 11.5px; }
+.ev { padding: 2px 0; border-bottom: 1px dashed var(--line); white-space: pre-wrap; word-break: break-word; }
+.ev .t { color: var(--muted); }
+.ev .c { display: inline-block; min-width: 76px; font-weight: 600; }
+.c-error { color: var(--bad); } .c-message-in { color: var(--accent); } .c-message-out { color: var(--sim); }
+.c-response { color: var(--ok); } .c-payload { color: var(--warn); } .c-init, .c-env, .c-lifecycle, .c-adapter { color: var(--fg); }
+#exportFallback { display: none; margin-top: 6px; }
+#exportFallback textarea { min-height: 120px; }
+</style>
+</head>
+<body>
+<div id="app">
+    <header class="top">
+        <h1>Buzz Custom Question Sandbox</h1>
+        <span id="modeBadge" class="badge">initializing…</span>
+        <span id="instanceBadge" class="badge">instance: unknown</span>
+        <span id="initBadge" class="badge warn">init: pending</span>
+    </header>
+    <div id="globalBanner" class="banner">
+        Diagnostic and protocol-discovery tool. It does not store anything outside this page,
+        sends nothing to any server, and only sends messages when you press a clearly labelled button.
+    </div>
+
+    <!-- ENVIRONMENT -->
+    <details class="panel" id="envPanel" open>
+        <summary>Environment <span id="envSummary" class="hint" style="margin:0"></span></summary>
+        <div class="panel-body">
+            <div class="row">
+                <button id="btnRefreshEnv" type="button">Refresh</button>
+                <span class="hint" style="margin:0">Values shown as <span class="unknown">unknown</span> could not be determined. Sensitive values are redacted.</span>
+            </div>
+            <div class="scroll-x"><table id="envTable"><tbody></tbody></table></div>
+        </div>
+    </details>
+
+    <!-- RESPONSE EDITOR -->
+    <details class="panel" id="respPanel" open>
+        <summary>Test response</summary>
+        <div class="panel-body">
+            <div id="adapterBanner" class="banner"></div>
+            <div class="row" id="cqIdRow" hidden>
+                <label for="cqQuestionId">Question id for CQ calls:</label>
+                <input type="text" id="cqQuestionId" size="24" placeholder="from ?qid= or CQ.getInfo">
+            </div>
+            <textarea id="respText" spellcheck="false">Hello from Buzz!</textarea>
+            <div class="kv-inline mono" id="respStats"></div>
+            <div class="row">
+                <button id="btnPrepare" type="button">Prepare response</button>
+                <button id="btnSubmit" type="button" class="primary" disabled>Submit / update</button>
+                <button id="btnClear" type="button">Clear editor</button>
+                <button id="btnRestore" type="button">Load restored response</button>
+            </div>
+            <div class="status-line" id="respStatus">Status: not prepared.</div>
+            <div id="restoredBox" hidden>
+                <div class="hint" style="margin-bottom:2px">Restored response (read back through the adapter):</div>
+                <div class="kv-inline mono" id="restoredStats"></div>
+                <textarea id="restoredPreview" readonly style="min-height:50px"></textarea>
+            </div>
+        </div>
+    </details>
+
+    <!-- PAYLOAD CAPACITY -->
+    <details class="panel" id="payloadPanel">
+        <summary>Payload capacity tester</summary>
+        <div class="panel-body">
+            <p class="hint">
+                Deterministic pseudo-random ASCII. Each payload starts with a header like
+                <code>BCQS1;n=4096;seed=…;cs=safe;</code>, so it can be identified after a round trip and
+                cannot be mistaken for the documented <code>score|data</code> custom-answer prefix.
+                The request size is the exact UTF-8 byte count.
+            </p>
+            <div class="row">
+                <label for="seed">Seed</label>
+                <input type="text" id="seed" size="18">
+                <label><input type="checkbox" id="stressChars"> Stress characters (&lt; &gt; &amp; " ' | \ space, tab, newline)</label>
+            </div>
+            <div class="row" id="sizeButtons"></div>
+            <div class="row">
+                <button id="btnGenAll" type="button">Generate all</button>
+                <button id="btnVerifyRestored" type="button">Compare restored response with payloads</button>
+            </div>
+            <div class="scroll-x">
+                <table id="payloadTable">
+                    <thead><tr><th>Requested</th><th>Chars</th><th>UTF-8 bytes</th><th>SHA-256</th><th>Gen ms</th><th>Submission</th><th>Restored</th><th></th></tr></thead>
+                    <tbody></tbody>
+                </table>
+            </div>
+        </div>
+    </details>
+
+    <!-- OUTGOING PROBES -->
+    <details class="panel" id="probePanel">
+        <summary>Outgoing probes (manual only)</summary>
+        <div class="panel-body">
+            <p class="hint">
+                Only messages documented by Agilix are offered. None are sent automatically.
+            </p>
+            <div class="row">
+                <button id="btnResetIdle" type="button">Send ResetIdle to window.top</button>
+                <span class="hint" style="margin:0">
+                    Documented for custom iframes (Main Menu entries, toolbar buttons, SCOs), <b>not</b> for custom questions.
+                    Sends <code>{"name":"ResetIdle"}</code> with target origin <code>*</code>. It contains no response data.
+                    To see whether Buzz receives it, run <code>window.logCustomMessages = true</code> in the
+                    <b>Buzz page's</b> console (top frame), not in this frame.
+                </span>
+            </div>
+            <div class="row">
+                <button id="btnCqInfo" type="button" disabled>Call CQ.getInfo()</button>
+                <span class="hint" style="margin:0">Only enabled if a <code>CQ</code> object (legacy BrainHoney custom-question API) is found.</span>
+            </div>
+        </div>
+    </details>
+
+    <!-- EVENT MONITOR -->
+    <details class="panel" id="logPanel" open>
+        <summary>Event monitor <span id="logCount" class="hint" style="margin:0"></span></summary>
+        <div class="panel-body">
+            <div class="row">
+                <button id="btnPause" type="button">Pause logging</button>
+                <button id="btnCopyLog" type="button">Copy sanitized log</button>
+                <button id="btnExportLog" type="button">Export JSON</button>
+                <button id="btnClearLog" type="button">Clear log</button>
+                <span id="msgCounter" class="hint" style="margin:0"></span>
+            </div>
+            <div id="log" role="log" aria-live="polite"></div>
+            <div id="exportFallback">
+                <div class="hint">If no file downloaded or the clipboard was blocked (both are common in sandboxed iframes), copy the text from this box:</div>
+                <textarea id="exportText" readonly></textarea>
+            </div>
+        </div>
+    </details>
+</div>
+
+<script>
+(function () {
+'use strict';
+
+const VERSION = '0.1.0';
+const TOOL = 'buzz-custom-question-sandbox';
+const EARLY = window.__BCQS_EARLY__ || { t0: Date.now(), queue: [] };
+const $ = (id) => document.getElementById(id);
+const UNKNOWN = Symbol('unknown');
+
+/* =========================================================================================
+ * Sanitization and redaction
+ * ======================================================================================= */
+
+// Query parameters whose values are safe to display (short configuration values only).
+const SAFE_PARAMS = new Set(['instance', 'mode', 'maximages', 'debug', 'readonly', 'seed', 'label', 'qid', 'simulate', 'theme']);
+const SAFE_VALUE = /^[\w .:,-]{0,40}$/;
+// Keys whose values are always redacted, wherever they appear in message data.
+const SENSITIVE_KEY = /(token|auth|secret|passw|pwd|session|cookie|credential|bearer|signature|^sig$|api.?key|private.?key|oauth|jwt|nonce|e.?mail|phone|first.?name|last.?name|full.?name|display.?name|user.?name|login|ssn|birth|address|user.?id|enrollment.?id|student.?id|learner)/i;
+
+function redactUrl(raw) {
+    if (raw == null || raw === '') return '';
+    try {
+        const u = new URL(String(raw), location.href);
+        const names = [...new Set([...u.searchParams.keys()])];
+        let out = u.origin === 'null' ? u.protocol : u.origin;
+        out += redactPathTokens(u.pathname);
+        if (names.length) out += '?' + names.map((n) => n + '=…').join('&');
+        if (u.hash) out += '#…';
+        return out;
+    } catch {
+        return '[unparseable URL]';
+    }
+}
+function redactPathTokens(p) {
+    return p.replace(/[A-Za-z0-9+_=-]{32,}/g, (m) => '[token len=' + m.length + ']');
+}
+function redactString(s, max) {
+    max = max || 160;
+    let out = String(s);
+    const longInput = out.length > 4096;
+    if (longInput) out = out.slice(0, 4096);
+    out = out
+        .replace(/eyJ[\w-]{4,}\.[\w-]{4,}\.?[\w-]*/g, '[jwt]')
+        .replace(/[\w.+-]+@[\w-]+\.[\w.-]+/g, '[email]')
+        .replace(/\b(?:https?|wss?):\/\/[^\s"'<>]+/gi, (m) => redactUrl(m))
+        .replace(/(bearer\s+)[\w.~+/-]+=*/gi, '$1[redacted]')
+        .replace(/[A-Za-z0-9+/_-]{32,}={0,2}/g, (m) => '[long token len=' + m.length + ']');
+    if (out.length > max) out = out.slice(0, max) + '… (+' + (s.length - max) + ' chars)';
+    else if (longInput) out += '… (truncated)';
+    return out;
+}
+function sanitize(value, depth) {
+    depth = depth || 0;
+    if (value === null || value === undefined) return value;
+    const t = typeof value;
+    if (t === 'string') return redactString(value);
+    if (t === 'number' || t === 'boolean') return value;
+    if (t === 'bigint') return value.toString() + 'n';
+    if (t === 'function') return '[function]';
+    if (t === 'symbol') return '[symbol]';
+    if (depth >= 4) return '[…]';
+    if (value instanceof ArrayBuffer) return '[ArrayBuffer ' + value.byteLength + ' bytes]';
+    if (ArrayBuffer.isView(value)) return '[' + value.constructor.name + ' ' + value.byteLength + ' bytes]';
+    if (typeof Blob !== 'undefined' && value instanceof Blob) return '[Blob ' + value.size + ' bytes ' + (value.type || '') + ']';
+    if (Array.isArray(value)) {
+        const arr = value.slice(0, 10).map((v) => sanitize(v, depth + 1));
+        if (value.length > 10) arr.push('… +' + (value.length - 10) + ' items');
+        return arr;
+    }
+    const out = {};
+    let n = 0;
+    let keys;
+    try { keys = Object.keys(value); } catch { return '[unreadable object]'; }
+    for (const k of keys) {
+        if (n++ >= 30) { out['…'] = '+' + (keys.length - 30) + ' keys'; break; }
+        if (SENSITIVE_KEY.test(k)) { out[k] = '[redacted]'; continue; }
+        let v;
+        try { v = value[k]; } catch { v = '[unreadable]'; }
+        out[k] = sanitize(v, depth + 1);
+    }
+    return out;
+}
+function shape(value, depth) {
+    depth = depth || 0;
+    if (value === null) return 'null';
+    if (Array.isArray(value)) return depth >= 3 ? 'array(' + value.length + ')' : ['array(' + value.length + ')', value.length ? shape(value[0], depth + 1) : 'empty'];
+    const t = typeof value;
+    if (t !== 'object') return t;
+    if (value instanceof ArrayBuffer || ArrayBuffer.isView(value)) return 'binary';
+    if (depth >= 3) return 'object';
+    const out = {};
+    let keys;
+    try { keys = Object.keys(value).slice(0, 25); } catch { return 'object(unreadable)'; }
+    for (const k of keys) {
+        try { out[k] = shape(value[k], depth + 1); } catch { out[k] = '?'; }
+    }
+    return out;
+}
+function utf8Length(s) {
+    // Avoid allocating huge buffers just to count bytes.
+    let n = 0;
+    for (let i = 0; i < s.length; i++) {
+        const c = s.charCodeAt(i);
+        if (c < 0x80) n += 1;
+        else if (c < 0x800) n += 2;
+        else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) { n += 4; i++; }
+        else n += 3;
+    }
+    return n;
+}
+function approxSize(data) {
+    try {
+        if (typeof data === 'string') return utf8Length(data);
+        if (data instanceof ArrayBuffer) return data.byteLength;
+        if (ArrayBuffer.isView(data)) return data.byteLength;
+        if (typeof Blob !== 'undefined' && data instanceof Blob) return data.size;
+        const j = JSON.stringify(data);
+        return j === undefined ? 0 : utf8Length(j);
+    } catch {
+        return null;
+    }
+}
+function describeData(data) {
+    let type = data === null ? 'null' : Array.isArray(data) ? 'array' : typeof data;
+    if (type === 'object') {
+        try { type = 'object:' + (Object.getPrototypeOf(data) && Object.getPrototypeOf(data).constructor ? Object.getPrototypeOf(data).constructor.name : 'null-proto'); } catch { type = 'object'; }
+    }
+    let parsed = data;
+    if (typeof data === 'string') {
+        const s = data.trim();
+        if ((s.startsWith('{') || s.startsWith('[')) && s.length < 2e6) {
+            try { parsed = JSON.parse(s); type = 'string(JSON)'; } catch { /* not JSON */ }
+        } else if (s.startsWith('<')) {
+            type = 'string(markup)';
+        }
+    }
+    const isObj = parsed && typeof parsed === 'object';
+    let preview;
+    try { preview = JSON.stringify(sanitize(parsed)); } catch { preview = '[unserializable]'; }
+    if (preview && preview.length > 300) preview = preview.slice(0, 300) + '…';
+    return {
+        type,
+        size: approxSize(data),
+        keys: isObj && !Array.isArray(parsed) ? Object.keys(parsed).slice(0, 30) : undefined,
+        structure: isObj ? shape(parsed) : undefined,
+        preview,
+    };
+}
+
+/* =========================================================================================
+ * Event log
+ * ======================================================================================= */
+
+const log = {
+    entries: [],
+    paused: false,
+    max: 2000,
+    domMax: 400,
+    add(cat, msg, data) {
+        if (this.paused) return;
+        const e = { t: new Date().toISOString(), ms: Math.round(performance.now()), cat, msg };
+        if (data !== undefined) e.data = sanitize(data);
+        this.entries.push(e);
+        if (this.entries.length > this.max) this.entries.shift();
+        this.render(e);
+    },
+    render(e) {
+        const box = $('log');
+        if (!box) return;
+        const div = document.createElement('div');
+        div.className = 'ev';
+        const t = document.createElement('span'); t.className = 't'; t.textContent = e.t.slice(11, 23) + ' ';
+        const c = document.createElement('span'); c.className = 'c c-' + e.cat; c.textContent = e.cat;
+        const m = document.createElement('span'); m.textContent = ' ' + e.msg + (e.data !== undefined ? '  ' + compactJson(e.data, 400) : '');
+        div.append(t, c, m);
+        const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 30;
+        box.appendChild(div);
+        while (box.childElementCount > this.domMax) box.firstElementChild.remove();
+        if (atBottom) box.scrollTop = box.scrollHeight;
+        $('logCount').textContent = '(' + this.entries.length + ' events)';
+    },
+    clear() {
+        this.entries = [];
+        $('log').textContent = '';
+        $('logCount').textContent = '(0 events)';
+    },
+    asText() {
+        return this.entries.map((e) => e.t + ' [' + e.cat + '] ' + e.msg + (e.data !== undefined ? ' ' + compactJson(e.data, 2000) : '')).join('\n');
+    },
+};
+function compactJson(v, max) {
+    let s;
+    try { s = typeof v === 'string' ? v : JSON.stringify(v); } catch { s = String(v); }
+    return s && s.length > max ? s.slice(0, max) + '…' : s;
+}
+
+/* =========================================================================================
+ * Incoming messages, errors, lifecycle
+ * ======================================================================================= */
+
+const counters = { messages: 0, fromParent: 0, fromTop: 0, fromSelf: 0, errors: 0, rejections: 0 };
+const recentMessages = [];
+
+function handleEarly(rec) {
+    const ev = rec.ev;
+    if (rec.kind === 'message') {
+        counters.messages++;
+        let fromParent = false, fromTop = false, fromSelf = false;
+        try { fromParent = ev.source === window.parent && window.parent !== window; } catch { /* ignore */ }
+        try { fromTop = ev.source === window.top && window.top !== window; } catch { /* ignore */ }
+        try { fromSelf = ev.source === window; } catch { /* ignore */ }
+        if (fromParent) counters.fromParent++;
+        if (fromTop) counters.fromTop++;
+        if (fromSelf) counters.fromSelf++;
+        const d = describeData(ev.data);
+        const summary = {
+            receivedAt: new Date(rec.at).toISOString(),
+            origin: ev.origin || '(empty)',
+            sender: fromSelf ? 'self' : fromParent ? 'parent' : fromTop ? 'top' : ev.source ? 'other window' : 'none',
+            ports: ev.ports ? ev.ports.length : 0,
+            dataType: d.type,
+            approxBytes: d.size,
+            keys: d.keys,
+            structure: d.structure,
+            preview: d.preview,
+        };
+        recentMessages.push(summary);
+        if (recentMessages.length > 100) recentMessages.shift();
+        log.add('message-in', 'from ' + summary.sender + ' @ ' + summary.origin + ' (' + d.type + ', ~' + d.size + ' B)', summary);
+        updateCounters();
+        if (summary.sender !== 'self') refreshEnv(false);
+    } else if (rec.kind === 'error') {
+        counters.errors++;
+        if (typeof ErrorEvent !== 'undefined' && ev instanceof ErrorEvent) {
+            log.add('error', 'JS error: ' + redactString(ev.message || 'unknown', 300), {
+                source: redactUrl(ev.filename || ''), line: ev.lineno, col: ev.colno,
+                stack: ev.error && ev.error.stack ? redactString(ev.error.stack, 800) : undefined,
+            });
+        } else {
+            const el = ev.target;
+            log.add('error', 'Resource failed to load', {
+                tag: el && el.tagName, src: redactUrl((el && (el.src || el.href)) || ''),
+            });
+        }
+        updateCounters();
+    } else if (rec.kind === 'rejection') {
+        counters.rejections++;
+        const r = ev.reason;
+        log.add('error', 'Unhandled promise rejection: ' + redactString(r && r.message ? r.message : String(r), 300),
+            r && r.stack ? { stack: redactString(r.stack, 800) } : undefined);
+        updateCounters();
+    }
+}
+function updateCounters() {
+    $('msgCounter').textContent =
+        'messages: ' + counters.messages + ' (parent ' + counters.fromParent + ', top ' + counters.fromTop + ', self ' + counters.fromSelf + ') · errors: ' +
+        (counters.errors + counters.rejections);
+}
+
+function installLifecycleLogging() {
+    document.addEventListener('visibilitychange', () => log.add('lifecycle', 'visibility: ' + document.visibilityState));
+    window.addEventListener('pagehide', (e) => log.add('lifecycle', 'pagehide (persisted=' + e.persisted + ')'));
+    window.addEventListener('pageshow', (e) => log.add('lifecycle', 'pageshow (persisted=' + e.persisted + ')'));
+    window.addEventListener('beforeunload', () => log.add('lifecycle', 'beforeunload'));
+    window.addEventListener('focus', () => log.add('lifecycle', 'window focus'));
+    window.addEventListener('blur', () => log.add('lifecycle', 'window blur'));
+    window.addEventListener('hashchange', () => log.add('lifecycle', 'hashchange', { hash: location.hash ? '#…(' + location.hash.length + ' chars)' : '' }));
+    let rt = null;
+    window.addEventListener('resize', () => {
+        clearTimeout(rt);
+        rt = setTimeout(() => log.add('lifecycle', 'resize ' + innerWidth + '×' + innerHeight), 250);
+    });
+}
+
+/* =========================================================================================
+ * Configuration
+ * ======================================================================================= */
+
+function readConfig() {
+    const params = new URLSearchParams(location.search);
+    const lower = {};
+    for (const [k, v] of params) lower[k.toLowerCase()] = v;
+    const hashParams = new URLSearchParams(location.hash.replace(/^#/, ''));
+    const cfg = {
+        instance: lower.instance || null,
+        mode: lower.mode || null,
+        maxImages: lower.maximages != null && /^\d+$/.test(lower.maximages) ? Number(lower.maximages) : null,
+        qid: lower.qid || null,
+        readonlySimulated: lower.readonly === '1' || lower.readonly === 'true',
+        theme: lower.theme || null,
+        paramNames: [...new Set([...params.keys()])],
+        hashParamNames: location.hash.length > 1 ? [...new Set([...hashParams.keys()])] : [],
+        safeValues: {},
+    };
+    for (const [k, v] of params) {
+        cfg.safeValues[k] = SAFE_PARAMS.has(k.toLowerCase()) && SAFE_VALUE.test(v) ? v : '[redacted, ' + v.length + ' chars]';
+    }
+    return cfg;
+}
+
+/* =========================================================================================
+ * Environment detection (read-only; never attempts to bypass the same-origin policy)
+ * ======================================================================================= */
+
+function probe(fn) {
+    try { return fn(); } catch (e) { return { __blocked: true, error: e && e.name ? e.name : 'Error' }; }
+}
+function findCQ() {
+    // Look for the legacy BrainHoney custom-question JavaScript API ("CQ.*" methods).
+    // Own window first; parent/top only when they are same-origin (reads throw otherwise).
+    const candidates = [['self', () => window]];
+    candidates.push(['parent', () => (window.parent !== window ? window.parent : null)]);
+    candidates.push(['top', () => (window.top !== window && window.top !== window.parent ? window.top : null)]);
+    for (const [where, get] of candidates) {
+        try {
+            const w = get();
+            if (w && w.CQ && (typeof w.CQ === 'object' || typeof w.CQ === 'function')) {
+                const methods = [];
+                for (const k in w.CQ) { try { if (typeof w.CQ[k] === 'function') methods.push(k); } catch { /* ignore */ } }
+                return { where, cq: w.CQ, methods: methods.slice(0, 40) };
+            }
+        } catch { /* cross-origin: not accessible */ }
+    }
+    return null;
+}
+let cleanGlobals = null;
+function nonStandardGlobals() {
+    // Compare our window's global names against a pristine about:blank window to discover
+    // anything a host page may have injected (names only, never values).
+    try {
+        if (!cleanGlobals) {
+            const f = document.createElement('iframe');
+            f.style.display = 'none';
+            f.setAttribute('aria-hidden', 'true');
+            document.body.appendChild(f);
+            cleanGlobals = new Set(Object.getOwnPropertyNames(f.contentWindow));
+            f.remove();
+        }
+        const ours = new Set(['__BCQS_EARLY__', '__BCQS__']);
+        return Object.getOwnPropertyNames(window).filter((k) => !cleanGlobals.has(k) && !ours.has(k) && !/^on/.test(k)).slice(0, 80);
+    } catch {
+        return null;
+    }
+}
+
+const env = { rows: [], facts: {} };
+
+function collectEnv() {
+    const rows = [];
+    const F = {};
+    const add = (group, label, value, cls) => rows.push({ group, label, value, cls });
+
+    const inIframe = probe(() => window.self !== window.top);
+    F.inIframe = inIframe && inIframe.__blocked ? true : !!inIframe;
+    F.ownDocument = !!document.querySelector('meta[name="bcqs-document"]');
+    F.hasParent = probe(() => window.parent && window.parent !== window) === true;
+    F.hasOpener = probe(() => !!window.opener) === true;
+    const parentAccess = F.hasParent ? probe(() => { void window.parent.location.href; return true; }) : null;
+    F.parentAccessible = parentAccess === true;
+    const topAccess = F.inIframe ? probe(() => { void window.top.location.href; return true; }) : null;
+    F.topAccessible = topAccess === true;
+    F.origin = location.origin;
+    F.sandboxedOpaque = location.origin === 'null' && location.protocol !== 'file:';
+    F.cq = findCQ();
+    F.config = readConfig();
+
+    let hosting;
+    if (!F.ownDocument) hosting = 'Injected into a host document (inline rendering)';
+    else if (F.inIframe) hosting = 'Embedded in an iframe';
+    else if (F.hasOpener) hosting = 'Standalone window opened by another window';
+    else hosting = 'Standalone';
+    F.hosting = hosting;
+    F.embedded = !F.ownDocument || F.inIframe;
+
+    add('Integration', 'Application initialization', APP.initState, APP.initState === 'ready' ? 'good' : 'unknown');
+    add('Integration', 'Hosting mode', hosting);
+    add('Integration', 'Integration status', APP.adapter ? APP.adapter.statusText() : UNKNOWN);
+    add('Integration', 'Adapter', APP.adapter ? APP.adapter.label : UNKNOWN);
+    add('Integration', 'Detected instance id', F.config.instance || (window.name && SAFE_VALUE.test(window.name) ? window.name + ' (from window.name)' : UNKNOWN));
+    add('Integration', 'Question configuration', APP.configuration !== undefined ? compactJson(sanitize(APP.configuration), 300) : UNKNOWN);
+    add('Integration', 'Student / instructor context', APP.context || UNKNOWN);
+    const ro = APP.adapter ? APP.adapter.isReadOnly() : null;
+    add('Integration', 'Editable or read-only', ro === null ? UNKNOWN : ro ? 'read-only' + (APP.adapter.simulated ? ' (SIMULATED via ?readonly=1)' : '') : 'editable' + (APP.adapter.simulated ? ' (SIMULATED)' : ''));
+    add('Integration', 'Received response status', APP.restoredStatus || UNKNOWN);
+    add('Integration', 'CQ API (legacy BrainHoney)', F.cq ? 'found on ' + F.cq.where + ': ' + (F.cq.methods.join(', ') || '(no methods)') : 'not found', F.cq ? 'good' : '');
+
+    add('Frame', 'Running inside an iframe', F.inIframe ? 'yes' : 'no');
+    add('Frame', 'Own document (marker present)', F.ownDocument ? 'yes' : 'no — script is running inside another page', F.ownDocument ? '' : 'badv');
+    add('Frame', 'Parent window available', F.hasParent ? 'yes' : 'no');
+    add('Frame', 'Parent accessible (same origin)', F.hasParent ? (F.parentAccessible ? 'yes' : 'no — restricted by same-origin policy (' + (parentAccess && parentAccess.error) + ')') : 'n/a');
+    add('Frame', 'Top accessible (same origin)', F.inIframe ? (F.topAccessible ? 'yes' : 'no — restricted') : 'n/a');
+    add('Frame', 'Opener available', F.hasOpener ? 'yes' : 'no');
+    const ancestors = probe(() => (location.ancestorOrigins ? [...location.ancestorOrigins] : null));
+    add('Frame', 'Ancestor origins', Array.isArray(ancestors) ? (ancestors.length ? ancestors.join(' → ') : '(none)') : 'not supported by this browser', Array.isArray(ancestors) ? '' : 'unknown');
+    const fe = probe(() => window.frameElement);
+    add('Frame', 'frameElement', fe && !fe.__blocked ? describeFrameElement(fe) : F.inIframe ? 'null (cross-origin parent)' : 'null');
+    add('Frame', 'Sandboxed with opaque origin', F.sandboxedOpaque ? 'yes (iframe sandbox without allow-same-origin)' : 'no');
+    add('Frame', 'window.name', window.name ? (SAFE_VALUE.test(window.name) ? window.name : '[redacted, ' + window.name.length + ' chars]') : '(empty)');
+    add('Frame', 'Viewport', innerWidth + '×' + innerHeight + ' @ ' + devicePixelRatio + 'x');
+
+    add('Location', 'Origin', location.origin);
+    add('Location', 'Pathname', redactPathTokens(location.pathname));
+    add('Location', 'URL parameter names', F.config.paramNames.length ? F.config.paramNames.join(', ') : '(none)');
+    add('Location', 'Safe parameter values', Object.keys(F.config.safeValues).length ? compactJson(F.config.safeValues, 400) : '(none)');
+    add('Location', 'Hash parameter names', F.config.hashParamNames.length ? F.config.hashParamNames.join(', ') : '(none)');
+    let refOrigin = UNKNOWN;
+    if (document.referrer) { try { refOrigin = new URL(document.referrer).origin; } catch { refOrigin = '[unparseable]'; } }
+    add('Location', 'Referrer origin', refOrigin === UNKNOWN ? UNKNOWN : refOrigin, refOrigin === UNKNOWN ? 'unknown' : '');
+    add('Location', 'Document title', document.title ? redactString(document.title, 80) : '(empty)');
+
+    const pp = document.permissionsPolicy || document.featurePolicy;
+    const allows = (f) => { try { return pp ? (pp.allowsFeature(f) ? 'allowed' : 'blocked') : UNKNOWN; } catch { return UNKNOWN; } };
+    add('Browser', 'User agent', navigator.userAgent);
+    add('Browser', 'Secure context', String(window.isSecureContext));
+    add('Browser', 'Cross-origin isolated', String(!!window.crossOriginIsolated));
+    add('Browser', 'Web Crypto (SHA-256)', window.crypto && crypto.subtle ? 'available' : 'unavailable (using JS fallback)');
+    add('Browser', 'postMessage', typeof window.postMessage === 'function' ? 'available' : 'unavailable');
+    add('Browser', 'Clipboard API read / write', (navigator.clipboard && navigator.clipboard.read ? 'read ✓' : 'read ✗') + ' · ' + (navigator.clipboard && navigator.clipboard.writeText ? 'write ✓' : 'write ✗') + ' · ClipboardItem ' + (typeof ClipboardItem !== 'undefined' ? '✓' : '✗'));
+    add('Browser', 'Permissions policy: clipboard-read', allows('clipboard-read'), allows('clipboard-read') === UNKNOWN ? 'unknown' : '');
+    add('Browser', 'Permissions policy: clipboard-write', allows('clipboard-write'), allows('clipboard-write') === UNKNOWN ? 'unknown' : '');
+    add('Browser', 'Image tooling', ['createImageBitmap', 'OffscreenCanvas', 'CompressionStream'].map((k) => k + (typeof window[k] !== 'undefined' ? ' ✓' : ' ✗')).join(' · '));
+    add('Browser', 'Cookies enabled', String(navigator.cookieEnabled));
+    add('Browser', 'Storage Access API', typeof document.hasStorageAccess === 'function' ? 'available' : 'unavailable');
+    add('Browser', 'Web storage reachable', storageReachable() + ' (not used for persistence)');
+
+    const globals = nonStandardGlobals();
+    add('Runtime', 'Non-standard globals', globals === null ? UNKNOWN : globals.length ? globals.join(', ') : '(none)', globals === null ? 'unknown' : '');
+    add('Runtime', 'Messages received', counters.messages + ' (parent ' + counters.fromParent + ', top ' + counters.fromTop + ')');
+    add('Runtime', 'Errors captured', String(counters.errors + counters.rejections));
+    add('Runtime', 'Time since first script', Math.round(Date.now() - EARLY.t0) + ' ms');
+
+    env.rows = rows;
+    env.facts = F;
+    return F;
+}
+function describeFrameElement(fe) {
+    const attrs = {};
+    for (const a of ['id', 'name', 'title', 'sandbox', 'allow', 'width', 'height', 'loading', 'referrerpolicy']) {
+        const v = fe.getAttribute(a);
+        if (v != null) attrs[a] = redactString(v, 120);
+    }
+    return compactJson(attrs, 400);
+}
+function storageReachable() {
+    try { return window.localStorage ? 'yes' : 'no'; } catch (e) { return 'blocked (' + e.name + ')'; }
+}
+function renderEnv() {
+    const tb = $('envTable').tBodies[0];
+    tb.textContent = '';
+    let group = null;
+    for (const r of env.rows) {
+        if (r.group !== group) {
+            group = r.group;
+            const g = tb.insertRow(); g.className = 'grp';
+            const c = g.insertCell(); c.colSpan = 2; c.textContent = group;
+        }
+        const tr = tb.insertRow();
+        const k = tr.insertCell(); k.className = 'k'; k.textContent = r.label;
+        const v = tr.insertCell(); v.className = 'v mono';
+        if (r.value === UNKNOWN) { v.textContent = 'unknown'; v.classList.add('unknown'); }
+        else { v.textContent = String(r.value); if (r.cls) v.classList.add(r.cls); }
+    }
+    const F = env.facts;
+    $('envSummary').textContent = F.hosting + (F.cq ? ' · CQ API found' : '') + ' · ' + counters.messages + ' msgs';
+}
+let lastEnvSig = '';
+function refreshEnv(logIt) {
+    const F = collectEnv();
+    renderEnv();
+    const sig = [F.hosting, !!F.cq, F.parentAccessible, F.topAccessible].join('|');
+    if (logIt || sig !== lastEnvSig) {
+        log.add('env', 'environment ' + (lastEnvSig ? 'changed' : 'captured') + ': ' + F.hosting + (F.cq ? ', CQ on ' + F.cq.where : ''), {
+            inIframe: F.inIframe, ownDocument: F.ownDocument, parentAccessible: F.parentAccessible, topAccessible: F.topAccessible,
+            origin: F.origin, cqMethods: F.cq ? F.cq.methods : null,
+        });
+        lastEnvSig = sig;
+    }
+    updateBadges();
+    return F;
+}
+
+/* =========================================================================================
+ * Communication adapters
+ *
+ * QuestionAdapter (internal abstraction; NOT a Buzz API):
+ *   initialize(): Promise<void>
+ *   getConfiguration(): Promise<unknown>
+ *   getResponse(): Promise<string|null>          // null = nothing available / unknown
+ *   setResponse(response: string): Promise<void> // throws if no verified protocol
+ *   isReadOnly(): boolean | null                 // null = unknown
+ *   dispose(): void
+ *   kind, label, simulated, canSubmit, statusText()
+ * ======================================================================================= */
+
+class StandaloneAdapter {
+    constructor(cfg) {
+        this.kind = 'standalone-simulated';
+        this.label = 'Standalone diagnostic (SIMULATED — in-memory only)';
+        this.simulated = true;
+        this.canSubmit = true;
+        this.cfg = cfg;
+        this.stored = null; // intentionally NOT localStorage/IndexedDB: lost on reload by design
+    }
+    async initialize() {}
+    async getConfiguration() {
+        return { source: 'URL parameters (simulated)', instance: this.cfg.instance, mode: this.cfg.mode, maxImages: this.cfg.maxImages };
+    }
+    async getResponse() { return this.stored; }
+    async setResponse(r) { this.stored = String(r); }
+    isReadOnly() { return this.cfg.readonlySimulated; }
+    dispose() { this.stored = null; }
+    statusText() { return 'Not connected to Buzz. Saves go to page memory and are lost on reload.'; }
+}
+
+class ObserverAdapter {
+    constructor(cfg, facts) {
+        this.kind = 'embedded-observer';
+        this.label = 'Embedded — observe only (no verified Buzz protocol)';
+        this.simulated = false;
+        this.canSubmit = false;
+        this.cfg = cfg;
+        this.facts = facts;
+    }
+    async initialize() {}
+    async getConfiguration() {
+        // Only what we can see ourselves. Nothing has been received from Buzz through a known channel.
+        return { source: 'URL parameters only', instance: this.cfg.instance, mode: this.cfg.mode, maxImages: this.cfg.maxImages };
+    }
+    async getResponse() { return null; }
+    async setResponse() { throw new Error('No verified Buzz submission protocol is available in this hosting mode.'); }
+    isReadOnly() { return null; }
+    dispose() {}
+    statusText() { return 'Embedded. Listening for messages; nothing is sent to Buzz.'; }
+}
+
+/*
+ * Legacy BrainHoney custom-question JavaScript API. Documented (BrainHoney docs) methods:
+ * CQ.getInfo, CQ.setAnswer(questionId, answer), CQ.onBeforeSave(callback).
+ * Exact signatures and return shapes in current Buzz are UNVERIFIED. Every call is wrapped,
+ * logged, and setAnswer is only ever invoked by an explicit button press.
+ */
+class CqAdapter {
+    constructor(cfg, found) {
+        this.kind = 'cq-api';
+        this.label = 'CQ JavaScript API found on ' + found.where + ' (legacy-documented, unverified in Buzz)';
+        this.simulated = false;
+        this.cq = found.cq;
+        this.methods = found.methods;
+        this.canSubmit = typeof this.cq.setAnswer === 'function';
+        this.cfg = cfg;
+        this.info = undefined;
+        this.questionId = cfg.qid || null;
+    }
+    async initialize() {
+        if (typeof this.cq.getInfo === 'function') await this.callGetInfo();
+    }
+    async callGetInfo() {
+        try {
+            const args = this.questionId ? [this.questionId] : [];
+            let r = this.cq.getInfo.apply(this.cq, args);
+            if (r && typeof r.then === 'function') r = await r;
+            this.info = r;
+            log.add('adapter', 'CQ.getInfo(' + (args.length ? 'id' : '') + ') returned ' + describeData(r).type, describeData(r));
+            if (!this.questionId && r && typeof r === 'object' && (typeof r.id === 'string' || typeof r.id === 'number')) {
+                this.questionId = String(r.id);
+                log.add('adapter', 'question id taken from CQ.getInfo().id');
+            }
+        } catch (e) {
+            log.add('error', 'CQ.getInfo threw: ' + redactString(e && e.message ? e.message : String(e)));
+        }
+        return this.info;
+    }
+    async getConfiguration() { return this.info !== undefined ? this.info : null; }
+    async getResponse() {
+        const i = this.info;
+        if (i && typeof i === 'object') {
+            for (const k of ['answer', 'response', 'studentAnswer']) if (typeof i[k] === 'string') return i[k];
+        }
+        return null;
+    }
+    async setResponse(r) {
+        if (!this.canSubmit) throw new Error('CQ.setAnswer is not a function here.');
+        if (!this.questionId) throw new Error('A question id is required for CQ.setAnswer(id, answer). Enter one above.');
+        let res = this.cq.setAnswer(this.questionId, String(r));
+        if (res && typeof res.then === 'function') res = await res;
+        log.add('adapter', 'CQ.setAnswer returned ' + describeData(res).type, describeData(res));
+    }
+    isReadOnly() {
+        const i = this.info;
+        if (i && typeof i === 'object') {
+            const m = String(i.mode || i.Mode || '').toLowerCase();
+            if (m) return m !== 'active';
+            if (typeof i.active === 'boolean') return !i.active;
+        }
+        return null;
+    }
+    dispose() {}
+    statusText() { return 'CQ object present. Calls are passed through; persistence must be confirmed by reload.'; }
+}
+
+function chooseAdapter(cfg, facts) {
+    if (facts.cq) return new CqAdapter(cfg, facts.cq);
+    if (facts.embedded) return new ObserverAdapter(cfg, facts);
+    return new StandaloneAdapter(cfg);
+}
+
+/* =========================================================================================
+ * Hashing (Web Crypto with a pure JS fallback)
+ * ======================================================================================= */
+
+const encoder = new TextEncoder();
+async function sha256Hex(str) {
+    const bytes = encoder.encode(str);
+    if (window.crypto && crypto.subtle) {
+        const buf = await crypto.subtle.digest('SHA-256', bytes);
+        return toHex(new Uint8Array(buf));
+    }
+    return toHex(sha256Js(bytes));
+}
+function toHex(u8) { let s = ''; for (const b of u8) s += b.toString(16).padStart(2, '0'); return s; }
+function sha256Js(msg) {
+    const K = new Uint32Array([
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,
+        0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,
+        0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,
+        0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2]);
+    const H = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+    const len = msg.length;
+    const padded = new Uint8Array(((len + 9 + 63) >> 6) << 6);
+    padded.set(msg); padded[len] = 0x80;
+    const dv = new DataView(padded.buffer);
+    dv.setUint32(padded.length - 8, Math.floor(len / 0x20000000), false);
+    dv.setUint32(padded.length - 4, (len << 3) >>> 0, false);
+    const W = new Uint32Array(64);
+    const rotr = (x, n) => (x >>> n) | (x << (32 - n));
+    for (let off = 0; off < padded.length; off += 64) {
+        for (let i = 0; i < 16; i++) W[i] = dv.getUint32(off + i * 4, false);
+        for (let i = 16; i < 64; i++) {
+            const s0 = rotr(W[i - 15], 7) ^ rotr(W[i - 15], 18) ^ (W[i - 15] >>> 3);
+            const s1 = rotr(W[i - 2], 17) ^ rotr(W[i - 2], 19) ^ (W[i - 2] >>> 10);
+            W[i] = (W[i - 16] + s0 + W[i - 7] + s1) >>> 0;
+        }
+        let [a, b, c, d, e, f, g, h] = H;
+        for (let i = 0; i < 64; i++) {
+            const S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+            const t1 = (h + S1 + ((e & f) ^ (~e & g)) + K[i] + W[i]) >>> 0;
+            const S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+            const t2 = (S0 + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+            h = g; g = f; f = e; e = (d + t1) >>> 0; d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+        }
+        H[0] += a; H[1] += b; H[2] += c; H[3] += d; H[4] += e; H[5] += f; H[6] += g; H[7] += h;
+    }
+    const out = new Uint8Array(32);
+    const odv = new DataView(out.buffer);
+    for (let i = 0; i < 8; i++) odv.setUint32(i * 4, H[i], false);
+    return out;
+}
+
+/* =========================================================================================
+ * Deterministic payload generation
+ * ======================================================================================= */
+
+const SIZES = [1, 4, 16, 32, 64, 128, 256, 512, 1024, 2048].map((k) => ({ bytes: k * 1024, label: k >= 1024 ? k / 1024 + ' MiB' : k + ' KiB' }));
+function buildAlphabet(stress) {
+    const chars = [];
+    for (let c = 0x21; c <= 0x7e; c++) {
+        const ch = String.fromCharCode(c);
+        if (!stress && '"&\'<>\\|'.includes(ch)) continue;
+        chars.push(c);
+    }
+    if (stress) chars.push(0x20, 0x09, 0x0a);
+    return Uint8Array.from(chars);
+}
+function seedHash(str) {
+    // xmur3-style string hash → 32-bit seed
+    let h = 1779033703 ^ str.length;
+    for (let i = 0; i < str.length; i++) {
+        h = Math.imul(h ^ str.charCodeAt(i), 3432918353);
+        h = (h << 13) | (h >>> 19);
+    }
+    h = Math.imul(h ^ (h >>> 16), 2246822507);
+    h = Math.imul(h ^ (h >>> 13), 3266489909);
+    return (h ^= h >>> 16) >>> 0;
+}
+function mulberry32(a) {
+    return function () {
+        a = (a + 0x6d2b79f5) | 0;
+        let t = Math.imul(a ^ (a >>> 15), 1 | a);
+        t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+        return (t ^ (t >>> 14)) >>> 0;
+    };
+}
+function generatePayload(bytes, seed, stress) {
+    const safeSeed = seed.replace(/[^\w.-]/g, '').slice(0, 32) || 'x';
+    const header = 'BCQS1;n=' + bytes + ';seed=' + safeSeed + ';cs=' + (stress ? 'stress' : 'safe') + ';';
+    const out = new Uint8Array(bytes);
+    const h = encoder.encode(header);
+    out.set(h.subarray(0, bytes));
+    const alpha = buildAlphabet(stress);
+    const rnd = mulberry32(seedHash(header));
+    for (let i = h.length; i < bytes; i++) out[i] = alpha[rnd() % alpha.length];
+    return new TextDecoder('ascii').decode(out);
+}
+function parsePayloadHeader(s) {
+    const m = /^BCQS1;n=(\d+);seed=([\w.-]*);cs=(safe|stress);/.exec(s || '');
+    return m ? { bytes: Number(m[1]), seed: m[2], charset: m[3] } : null;
+}
+
+/* =========================================================================================
+ * Application state and UI wiring
+ * ======================================================================================= */
+
+const APP = (window.__BCQS__ = {
+    version: VERSION,
+    initState: 'pending',
+    adapter: null,
+    configuration: undefined,
+    context: null,
+    restoredStatus: null,
+    response: { text: 'Hello from Buzz!', fromPayload: null },
+    prepared: null, // { text, bytes, sha, at }
+    payloads: new Map(), // bytes -> { text, chars, bytes, sha, ms, submission, restored }
+    lastRestored: null,
+});
+
+function setInitState(s) {
+    APP.initState = s;
+    const b = $('initBadge');
+    b.textContent = 'init: ' + s;
+    b.className = 'badge ' + (s === 'ready' ? 'ok' : s === 'failed' ? 'bad' : 'warn');
+}
+function updateBadges() {
+    const F = env.facts;
+    const a = APP.adapter;
+    const mb = $('modeBadge');
+    if (!a) { mb.textContent = F.hosting || 'initializing…'; return; }
+    if (a.simulated) { mb.textContent = 'standalone · simulated'; mb.className = 'badge sim'; }
+    else if (a.kind === 'cq-api') { mb.textContent = 'embedded · CQ API'; mb.className = 'badge ok'; }
+    else { mb.textContent = 'embedded · observing'; mb.className = 'badge warn'; }
+    const inst = F.config && F.config.instance;
+    $('instanceBadge').textContent = 'instance: ' + (inst || 'unknown');
+    $('instanceBadge').className = 'badge' + (inst ? '' : ' warn');
+}
+function renderAdapterBanner() {
+    const a = APP.adapter;
+    const el = $('adapterBanner');
+    const btn = $('btnSubmit');
+    if (a.simulated) {
+        el.className = 'banner sim';
+        el.innerHTML = '<b>SIMULATED.</b> Not running inside Buzz. "Save to simulator" keeps the response in page memory only; it is lost on reload and proves nothing about Buzz persistence.';
+        btn.textContent = 'Save to simulator';
+    } else if (a.kind === 'cq-api') {
+        el.className = 'banner ok';
+        el.innerHTML = '<b>CQ API detected.</b> "Submit via CQ.setAnswer" hands the response to the host. Persistence is <b>unconfirmed</b> until it survives a reload or appears in grading.';
+        btn.textContent = 'Submit via CQ.setAnswer';
+        $('cqIdRow').hidden = false;
+        $('cqQuestionId').value = a.questionId || '';
+    } else {
+        el.className = 'banner';
+        el.innerHTML = '<b>No verified submission protocol.</b> You can prepare a response (size and checksum), but nothing can be sent to Buzz yet. Watch the event monitor for incoming messages.';
+        btn.textContent = 'Submit (unavailable)';
+    }
+    btn.disabled = !a.canSubmit || a.isReadOnly() === true;
+    $('btnCqInfo').disabled = !(a.kind === 'cq-api' && typeof a.cq.getInfo === 'function');
+}
+
+function setRespStatus(text, cls) {
+    const el = $('respStatus');
+    el.textContent = 'Status: ' + text;
+    el.className = 'status-line' + (cls ? ' ' + cls : '');
+}
+function currentResponseText() {
+    return APP.response.fromPayload != null ? APP.payloads.get(APP.response.fromPayload).text : $('respText').value;
+}
+function updateRespStats() {
+    const t = currentResponseText();
+    const parts = ['chars: ' + t.length, 'UTF-8 bytes: ' + utf8Length(t)];
+    if (APP.response.fromPayload != null) parts.push('source: payload ' + labelFor(APP.response.fromPayload));
+    if (APP.prepared && APP.prepared.text === t) parts.push('sha256: ' + APP.prepared.sha.slice(0, 16) + '…');
+    $('respStats').textContent = parts.join(' · ');
+}
+function labelFor(bytes) { const s = SIZES.find((x) => x.bytes === bytes); return s ? s.label : bytes + ' B'; }
+
+async function prepare() {
+    const text = currentResponseText();
+    const t0 = performance.now();
+    const sha = await sha256Hex(text);
+    APP.prepared = { text, bytes: utf8Length(text), chars: text.length, sha, at: new Date().toISOString() };
+    log.add('response', 'prepared (NOT submitted): ' + APP.prepared.bytes + ' bytes, sha256 ' + sha.slice(0, 16) + '…', {
+        chars: text.length, bytes: APP.prepared.bytes, sha256: sha, hashMs: Math.round(performance.now() - t0),
+        source: APP.response.fromPayload != null ? 'payload ' + labelFor(APP.response.fromPayload) : 'editor',
+    });
+    setRespStatus('prepared locally — NOT submitted (' + APP.prepared.bytes + ' bytes).', '');
+    updateRespStats();
+    return APP.prepared;
+}
+async function submit() {
+    const a = APP.adapter;
+    if (!a.canSubmit) return;
+    if (a.kind === 'cq-api') a.questionId = $('cqQuestionId').value.trim() || a.questionId;
+    const text = currentResponseText();
+    const p = APP.prepared && APP.prepared.text === text ? APP.prepared : await prepare();
+    const payloadKey = APP.response.fromPayload;
+    try {
+        const t0 = performance.now();
+        await a.setResponse(text);
+        const ms = Math.round(performance.now() - t0);
+        const what = a.simulated ? 'saved to SIMULATOR (memory only, not Buzz)' : 'passed to ' + a.kind + ' — persistence unconfirmed';
+        log.add('response', what + ': ' + p.bytes + ' bytes in ' + ms + ' ms', { bytes: p.bytes, sha256: p.sha, adapter: a.kind });
+        setRespStatus(what + '.', a.simulated ? '' : 'good');
+        if (payloadKey != null) setPayloadField(payloadKey, 'submission', (a.simulated ? 'simulated ✓ ' : 'sent ✓ ') + ms + ' ms');
+    } catch (e) {
+        const msg = e && e.message ? e.message : String(e);
+        log.add('error', 'submit failed: ' + redactString(msg, 300));
+        setRespStatus('submit failed — ' + msg, 'badv');
+        if (payloadKey != null) setPayloadField(payloadKey, 'submission', 'failed: ' + msg.slice(0, 60));
+    }
+}
+function clearEditor() {
+    APP.response.fromPayload = null;
+    const ta = $('respText');
+    ta.readOnly = false;
+    ta.value = '';
+    APP.prepared = null;
+    setRespStatus('editor cleared (nothing sent; stored responses, if any, are unchanged).', '');
+    log.add('response', 'editor cleared');
+    updateRespStats();
+}
+async function loadRestored() {
+    let r;
+    try { r = await APP.adapter.getResponse(); }
+    catch (e) { log.add('error', 'getResponse failed: ' + redactString(e.message || String(e))); return null; }
+    const box = $('restoredBox');
+    box.hidden = false;
+    if (r == null) {
+        APP.lastRestored = null;
+        APP.restoredStatus = 'none available through ' + APP.adapter.kind;
+        $('restoredStats').textContent = 'No response available from the adapter' + (APP.adapter.kind === 'embedded-observer' ? ' (no verified channel to read one).' : '.');
+        $('restoredPreview').value = '';
+        log.add('response', 'restore: nothing available (' + APP.adapter.kind + ')');
+        refreshEnv(false);
+        return null;
+    }
+    const sha = await sha256Hex(r);
+    APP.lastRestored = { text: r, sha, bytes: utf8Length(r), chars: r.length };
+    const match = APP.prepared ? (APP.prepared.sha === sha ? 'matches last prepared ✓' : 'differs from last prepared ✗') : 'no prepared response to compare';
+    APP.restoredStatus = 'restored ' + APP.lastRestored.bytes + ' bytes' + (APP.adapter.simulated ? ' (SIMULATED)' : '');
+    $('restoredStats').textContent = 'chars: ' + r.length + ' · bytes: ' + APP.lastRestored.bytes + ' · sha256: ' + sha.slice(0, 16) + '… · ' + match;
+    $('restoredPreview').value = r.length > 2000 ? r.slice(0, 2000) + '\n… (' + (r.length - 2000) + ' more chars not shown)' : r;
+    log.add('response', 'restored ' + APP.lastRestored.bytes + ' bytes, sha256 ' + sha.slice(0, 16) + '… — ' + match, { bytes: APP.lastRestored.bytes, sha256: sha, simulated: APP.adapter.simulated });
+    refreshEnv(false);
+    return APP.lastRestored;
+}
+
+/* ----- payload table ----- */
+
+function renderPayloadButtons() {
+    const box = $('sizeButtons');
+    for (const s of SIZES) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.textContent = s.label;
+        b.addEventListener('click', () => genOne(s.bytes));
+        box.appendChild(b);
+    }
+}
+function payloadRow(bytes) {
+    let tr = document.querySelector('#payloadTable tr[data-bytes="' + bytes + '"]');
+    if (!tr) {
+        tr = document.createElement('tr');
+        tr.dataset.bytes = String(bytes);
+        for (let i = 0; i < 8; i++) tr.insertCell();
+        tr.cells[0].textContent = labelFor(bytes);
+        for (const i of [1, 2, 3, 4]) tr.cells[i].className = 'mono';
+        const use = document.createElement('button');
+        use.type = 'button';
+        use.textContent = 'Use as response';
+        use.addEventListener('click', () => usePayload(bytes));
+        tr.cells[7].appendChild(use);
+        const tb = $('payloadTable').tBodies[0];
+        const after = [...tb.rows].find((r) => Number(r.dataset.bytes) > bytes);
+        tb.insertBefore(tr, after || null);
+    }
+    return tr;
+}
+function setPayloadField(bytes, field, value) {
+    const p = APP.payloads.get(bytes);
+    if (!p) return;
+    p[field] = value;
+    const tr = payloadRow(bytes);
+    if (field === 'submission') tr.cells[5].textContent = value;
+    if (field === 'restored') tr.cells[6].textContent = value;
+}
+async function genOne(bytes) {
+    const seed = $('seed').value || 'default';
+    const stress = $('stressChars').checked;
+    const t0 = performance.now();
+    const text = generatePayload(bytes, seed, stress);
+    const genMs = performance.now() - t0;
+    const sha = await sha256Hex(text);
+    const p = { text, chars: text.length, bytes: utf8Length(text), sha, ms: Math.round(genMs * 10) / 10, seed, stress, submission: '—', restored: '—' };
+    APP.payloads.set(bytes, p);
+    const tr = payloadRow(bytes);
+    tr.cells[1].textContent = String(p.chars);
+    tr.cells[2].textContent = String(p.bytes) + (p.bytes === bytes ? '' : ' ≠ requested!');
+    tr.cells[3].textContent = sha.slice(0, 16) + '…';
+    tr.cells[3].title = sha;
+    tr.cells[4].textContent = String(p.ms);
+    tr.cells[5].textContent = p.submission;
+    tr.cells[6].textContent = p.restored;
+    log.add('payload', 'generated ' + labelFor(bytes) + ': ' + p.bytes + ' bytes, sha256 ' + sha.slice(0, 16) + '…, ' + p.ms + ' ms', {
+        requested: bytes, chars: p.chars, bytes: p.bytes, sha256: sha, genMs: p.ms, charset: stress ? 'stress' : 'safe',
+    });
+    return p;
+}
+async function genAll() {
+    for (const s of SIZES) {
+        await genOne(s.bytes);
+        await new Promise((r) => setTimeout(r, 0));
+    }
+}
+function usePayload(bytes) {
+    const p = APP.payloads.get(bytes);
+    if (!p) return;
+    APP.response.fromPayload = bytes;
+    const ta = $('respText');
+    ta.value = '[Payload ' + labelFor(bytes) + ' — ' + p.bytes + ' bytes, sha256 ' + p.sha.slice(0, 16) + '…]\n' + p.text.slice(0, 200) + '…\n\n(Use "Clear editor" to return to free text.)';
+    ta.readOnly = true;
+    APP.prepared = null;
+    setRespStatus('payload ' + labelFor(bytes) + ' selected — not prepared or submitted.', '');
+    log.add('payload', 'selected ' + labelFor(bytes) + ' as the current response');
+    updateRespStats();
+    $('respPanel').open = true;
+}
+async function verifyRestored() {
+    const r = APP.lastRestored || (await loadRestored());
+    if (!r) { log.add('payload', 'verify: no restored response available'); return; }
+    let matched = null;
+    for (const [bytes, p] of APP.payloads) if (p.sha === r.sha) matched = bytes;
+    if (matched != null) {
+        setPayloadField(matched, 'restored', '✓ ' + r.bytes + ' B, sha match');
+        log.add('payload', 'verify: restored response matches payload ' + labelFor(matched) + ' exactly');
+        return;
+    }
+    const hdr = parsePayloadHeader(r.text);
+    if (!hdr) { log.add('payload', 'verify: restored response is not a sandbox payload (' + r.bytes + ' bytes)'); return; }
+    const orig = APP.payloads.get(hdr.bytes);
+    if (!orig) { log.add('payload', 'verify: restored payload header says ' + hdr.bytes + ' bytes, but that size has not been generated in this session. Generate it with the same seed and charset, then verify again.', hdr); return; }
+    const diag = diffDiagnosis(orig.text, r.text);
+    setPayloadField(hdr.bytes, 'restored', '✗ ' + r.bytes + ' B — ' + diag);
+    log.add('payload', 'verify: payload ' + labelFor(hdr.bytes) + ' MODIFIED — ' + diag, { originalBytes: orig.bytes, restoredBytes: r.bytes, originalSha: orig.sha, restoredSha: r.sha });
+}
+function diffDiagnosis(a, b) {
+    if (b.length < a.length && a.startsWith(b)) return 'truncated at ' + b.length + ' chars';
+    if (a.replace(/\r\n/g, '\n') === b.replace(/\r\n/g, '\n')) return 'line endings changed';
+    if (a.trim() === b.trim()) return 'surrounding whitespace changed';
+    if (b.includes('&lt;') || b.includes('&amp;')) {
+        const d = b.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&#x27;|&apos;/g, "'").replace(/&amp;/g, '&');
+        if (d === a) return 'HTML/XML-entity encoded';
+    }
+    let i = 0;
+    const n = Math.min(a.length, b.length);
+    while (i < n && a.charCodeAt(i) === b.charCodeAt(i)) i++;
+    return 'first difference at char ' + i + ' (length ' + a.length + ' → ' + b.length + ')';
+}
+
+/* ----- outgoing probes ----- */
+
+function sendResetIdle() {
+    if (!env.facts.inIframe) { log.add('message-out', 'ResetIdle not sent: not inside an iframe'); return; }
+    const msg = { name: 'ResetIdle' };
+    try {
+        window.top.postMessage(msg, '*');
+        log.add('message-out', 'posted {"name":"ResetIdle"} to window.top (targetOrigin "*")');
+    } catch (e) {
+        log.add('error', 'ResetIdle postMessage failed: ' + redactString(e.message || String(e)));
+    }
+}
+
+/* ----- log export ----- */
+
+function buildExport() {
+    return {
+        tool: TOOL,
+        version: VERSION,
+        exportedAt: new Date().toISOString(),
+        note: 'Sanitized diagnostic export. Payload contents, full URLs, tokens and personal data are excluded or redacted.',
+        environment: env.rows.map((r) => ({ group: r.group, label: r.label, value: r.value === UNKNOWN ? 'unknown' : String(r.value) })),
+        adapter: APP.adapter ? { kind: APP.adapter.kind, simulated: APP.adapter.simulated, canSubmit: APP.adapter.canSubmit } : null,
+        counters,
+        recentMessages,
+        prepared: APP.prepared ? { bytes: APP.prepared.bytes, chars: APP.prepared.chars, sha256: APP.prepared.sha, at: APP.prepared.at } : null,
+        restored: APP.lastRestored ? { bytes: APP.lastRestored.bytes, chars: APP.lastRestored.chars, sha256: APP.lastRestored.sha } : null,
+        payloads: [...APP.payloads.entries()].map(([req, p]) => ({
+            requestedBytes: req, chars: p.chars, bytes: p.bytes, sha256: p.sha, genMs: p.ms, charset: p.stress ? 'stress' : 'safe',
+            seed: redactString(p.seed, 40), submission: p.submission, restored: p.restored,
+        })),
+        events: log.entries,
+    };
+}
+function showFallback(text) {
+    $('exportFallback').style.display = 'block';
+    $('exportText').value = text;
+    $('exportText').focus();
+    $('exportText').select();
+}
+async function copyText(text, what) {
+    try {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+            log.add('init', what + ' copied to clipboard (' + text.length + ' chars)');
+            return;
+        }
+        throw new Error('Clipboard API unavailable');
+    } catch (e) {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        let ok = false;
+        try { ok = document.execCommand('copy'); } catch { ok = false; }
+        ta.remove();
+        if (ok) log.add('init', what + ' copied via fallback (' + (e.message || e) + ')');
+        else { log.add('error', 'clipboard blocked: ' + redactString(e.message || String(e))); showFallback(text); }
+    }
+}
+function exportJson() {
+    const text = JSON.stringify(buildExport(), null, 2);
+    try {
+        const blob = new Blob([text], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = 'buzz-sandbox-' + (env.facts.config && env.facts.config.instance ? 'i' + env.facts.config.instance.replace(/[^\w-]/g, '') + '-' : '') + new Date().toISOString().replace(/[:.]/g, '-') + '.json';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+        log.add('init', 'export JSON download triggered (' + text.length + ' chars). If nothing downloaded, the frame may block downloads — use the text box.');
+        showFallback(text);
+    } catch (e) {
+        log.add('error', 'export failed: ' + redactString(e.message || String(e)));
+        showFallback(text);
+    }
+}
+
+/* ----- wiring ----- */
+
+function wire() {
+    $('btnRefreshEnv').addEventListener('click', () => refreshEnv(true));
+    $('btnPrepare').addEventListener('click', prepare);
+    $('btnSubmit').addEventListener('click', submit);
+    $('btnClear').addEventListener('click', clearEditor);
+    $('btnRestore').addEventListener('click', loadRestored);
+    $('btnGenAll').addEventListener('click', genAll);
+    $('btnVerifyRestored').addEventListener('click', verifyRestored);
+    $('btnResetIdle').addEventListener('click', sendResetIdle);
+    $('btnCqInfo').addEventListener('click', async () => {
+        if (APP.adapter.kind !== 'cq-api') return;
+        APP.adapter.questionId = $('cqQuestionId').value.trim() || APP.adapter.questionId;
+        APP.configuration = await APP.adapter.callGetInfo();
+        renderAdapterBanner();
+        refreshEnv(false);
+    });
+    $('btnPause').addEventListener('click', () => {
+        if (log.paused) { log.paused = false; log.add('init', 'logging resumed'); $('btnPause').textContent = 'Pause logging'; }
+        else { log.add('init', 'logging paused'); log.paused = true; $('btnPause').textContent = 'Resume logging'; }
+    });
+    $('btnCopyLog').addEventListener('click', () => copyText(log.asText(), 'sanitized log'));
+    $('btnExportLog').addEventListener('click', exportJson);
+    $('btnClearLog').addEventListener('click', () => log.clear());
+    let typingTimer = null;
+    $('respText').addEventListener('input', () => {
+        updateRespStats();
+        clearTimeout(typingTimer);
+        typingTimer = setTimeout(() => log.add('response', 'editor changed (' + $('respText').value.length + ' chars)'), 800);
+    });
+}
+
+async function init() {
+    try {
+        setInitState('starting');
+        const cfg = readConfig();
+        if (cfg.theme === 'dark' || cfg.theme === 'light') document.documentElement.dataset.theme = cfg.theme;
+        log.add('init', TOOL + ' v' + VERSION + ' starting; ' + EARLY.queue.length + ' early events queued');
+        installLifecycleLogging();
+        EARLY.handler = handleEarly;
+        const queued = EARLY.queue.splice(0);
+        for (const rec of queued) handleEarly(rec);
+        updateCounters();
+
+        const F = refreshEnv(true);
+        $('seed').value = 'instance-' + (cfg.instance || 'none').replace(/[^\w.-]/g, '');
+        renderPayloadButtons();
+        wire();
+
+        APP.adapter = chooseAdapter(cfg, F);
+        log.add('adapter', 'selected ' + APP.adapter.kind + ': ' + APP.adapter.label);
+        await APP.adapter.initialize();
+        APP.configuration = await APP.adapter.getConfiguration();
+        log.add('adapter', 'configuration', APP.configuration);
+        renderAdapterBanner();
+        updateRespStats();
+
+        setInitState('ready');
+        refreshEnv(false);
+        log.add('init', 'ready in ' + Math.round(Date.now() - EARLY.t0) + ' ms');
+
+        // A host might inject an API after load; re-check a few times and log any change.
+        for (const delay of [1000, 3000, 8000]) {
+            setTimeout(() => {
+                const before = !!env.facts.cq;
+                refreshEnv(false);
+                if (!before && env.facts.cq && APP.adapter.kind !== 'cq-api') {
+                    log.add('adapter', 'CQ API appeared after load; switching adapter');
+                    APP.adapter.dispose();
+                    APP.adapter = new CqAdapter(readConfig(), env.facts.cq);
+                    APP.adapter.initialize().then(() => { renderAdapterBanner(); refreshEnv(false); });
+                }
+            }, delay);
+        }
+    } catch (e) {
+        setInitState('failed');
+        log.add('error', 'initialization failed: ' + redactString(e && e.message ? e.message : String(e), 400), e && e.stack ? { stack: redactString(e.stack, 800) } : undefined);
+    }
+}
+
+window.addEventListener('load', () => log.add('lifecycle', 'window load (' + Math.round(Date.now() - EARLY.t0) + ' ms)'));
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
+else init();
+})();
+</script>
+</body>
+</html>
